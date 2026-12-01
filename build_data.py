@@ -250,6 +250,26 @@ dat = leer("paso4_series_base.csv")
 DATA["serie_base"] = {"f": "Excel: hoja Datos · data/processed/paso4_series_base.csv (FRED DEXUSEU y 6E=F)", "u": U["fred"],
                       "fecha": dat.viernes.astype(str).tolist(), "base": dat.base.round(6).tolist()}
 
+# ---------------------------------------------------------------- Paso 11i · insumos de las gráficas interactivas (pantallas 2 y 3)
+# Solo insumos; el navegador recalcula con las mismas fórmulas del modelo (ingreso = EUR × S + N × 125,000 × (F₀ − S), etc.).
+c5a, c5b = CF["paso5a"], CF["paso5b"]
+fsup = "config/supuestos.yaml"
+DATA["interac"] = {
+    "spot0": c(c5a["spot_fred_13nov"], fsup + " · paso5a.spot_fred_13nov (FRED DEXUSEU, 13-nov-2026)", U["fred"]),
+    "rango_F": c5a["grafica_rango_F"],
+    "tam_6e": c(c5a["tamano_contrato_eur"], fsup + " · paso5a.tamano_contrato_eur (CME Euro FX: 125,000 EUR)", U["cme_6e_set"]),
+    "entregas": [{"opcion": e["opcion"], "futuro": e["futuro"], "meses": e["meses"]} for e in c5a["entregas"].values()],
+    "presupuesto_C": c(c5b["presupuesto_primas_usd"], fsup + " · paso5b.presupuesto_primas_usd (supuesto del equipo)"),
+    "vol_reducido": c(CF["paso6"]["volumen_reducido"], fsup + " · paso6.volumen_reducido (estrés de volumen −30 %, supuesto del equipo)"),
+    "K_otm": c(j5b["K_otm"], "data/processed/paso5b_parametros.json · strike de la long call OTM", U["cme_cl_opt"]),
+    "bbl": c(c5b["barriles_por_contrato"], fsup + " · paso5b.barriles_por_contrato (CME LO: 1,000 barriles)", U["cme_cl_opt"]),
+}
+iv5b = leer("paso5b_iv_LOH27.csv")
+DATA["C_cadena"] = {"f": "data/processed/paso5b_iv_LOH27.csv · liquidaciones LOH27 del 13-nov-2026, CME", "u": U["cme_cl_opt"],
+                    "K": iv5b.strike.astype(float).tolist(), "call": iv5b.call_settle.astype(float).tolist(), "put": iv5b.put_settle.astype(float).tolist()}
+_k = DATA["C_cadena"]["K"]
+assert DATA["C_cadena"]["call"][_k.index(84.0)] == 7.60 and DATA["C_cadena"]["call"][_k.index(97.0)] == 3.57 and DATA["C_cadena"]["put"][_k.index(84.0)] == 7.42
+
 # ---------------------------------------------------------------- hipervínculo por defecto para cifras calculadas
 # Las cifras que son Cálculo del modelo enlazan a la fuente primaria de su insumo principal (el precio pactado o la prima).
 DEF_U = {"esc": U["cme_6e_set"], "tablero": U["cme_6e_set"], "vol30": U["cme_6e_set"], "liq": U["cme_6e_margin"], "A": U["cme_6e_set"],

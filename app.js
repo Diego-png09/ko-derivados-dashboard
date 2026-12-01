@@ -57,6 +57,33 @@
   const E = D.exp, A = D.A, esc3 = D.esc, ES = D.estres, V = D.vol30, L = D.liq, C = D.C;
   const medio = esc3.find((x) => x.nivel === "medio");
   const alto = esc3.find((x) => x.nivel === "alto");
+  const IN = D.interac;
+
+  // Paso 11i · cálculo de las gráficas interactivas (todas las cifras salen de window.DATA).
+  // Ingreso mensual = EUR del mes × S; futuros: + N × 125,000 × (F₀ del mes − S); puts: + N × 125,000 × (máx(K − S, 0) − prima).
+  // F₀ por mes = los del modelo (esc[].meses[].F0); opción por mes = config paso5a.entregas.
+  function ingreso2(S, vf) {
+    const eurMes = E.mes_base.v * (1 + vf), cub = A.N_mes.v * IN.tam_6e.v, o = { sin: 0, fut: 0, ATM: 0, OTM: 0, pres: 0 };
+    medio.meses.forEach((m) => {
+      const ent = IN.entregas.find((e) => e.meses.includes(m.mes)), F0 = m.F0, sin = eurMes * S;
+      o.sin += sin; o.pres += eurMes * F0; o.fut += sin + cub * (F0 - S);
+      ["ATM", "OTM"].forEach((t) => { const b = D.B.find((x) => x.codigo === ent.opcion && x.tipo === t); o[t] += sin + cub * (Math.max(b.K.v - S, 0) - b.prima.v); });
+    });
+    return o;
+  }
+  // Estrategias de C con la cadena LOH27 (liquidaciones del 13-nov-2026).
+  const kf = (k) => nf(k, Number.isInteger(k) ? 0 : 1);
+  function estrategiaC(tipo, k1, k2) {
+    const CC = D.C_cadena, call = (k) => CC.call[CC.K.indexOf(k)], put = (k) => CC.put[CC.K.indexOf(k)];
+    const n = (pr) => Math.floor(IN.presupuesto_C.v / (pr * IN.bbl.v) + 1e-9);
+    if (tipo === "call") { const pr = call(k1);
+      return { n: n(pr), prima: pr, unidad: "calls", pago: (s) => Math.max(s - k1, 0), ganMax: null, eq: [k1 + pr], titulo: "Compra call " + kf(k1), primas: `call @ ${nf(pr, 2)} · vence 17-feb` }; }
+    if (tipo === "straddle") { const pr = call(k1) + put(k1);
+      return { n: n(pr), prima: pr, unidad: "straddles", pago: (s) => Math.abs(s - k1), ganMax: null, eq: [k1 - pr, k1 + pr], titulo: "Call + put " + kf(k1), primas: `call @ ${nf(call(k1), 2)} + put @ ${nf(put(k1), 2)}` }; }
+    const pr = call(k1) - call(k2);
+    return { n: n(pr), prima: pr, unidad: "spreads", pago: (s) => Math.max(s - k1, 0) - Math.max(s - k2, 0), ganMax: k2 - k1 - pr, eq: [k1 + pr],
+      titulo: `Compra ${kf(k1)} · vende ${kf(k2)}`, primas: `calls @ ${nf(call(k1), 2)} / ${nf(call(k2), 2)} · vence 17-feb` };
+  }
 
   // 0 · Portada
   P.push({
@@ -145,7 +172,12 @@
         <tbody>${filas}</tbody></table></div>
         <p class="nota">Puts con prima ya restada: ATM ${c(D.B_costo.ATM, "musd")} y OTM (1.050) ${c(D.B_costo.OTM, "musd")}. Futuros: sin prima; margen inicial ${c(A.margen, "musd")}.</p></div>
       <div class="rejilla r3">
-        <div class="tarjeta"><h3>Ingreso en el peor caso (millones de USD)</h3>${amp("g2")}<div id="g2" class="graf"></div></div>
+        <div class="tarjeta"><h3>Ingreso del semestre según el EUR/USD (millones de USD)</h3>${amp("g2")}
+          <div class="ctl">
+            <label>EUR/USD al cierre, igual los 6 meses <b id="i2-sv"></b><input type="range" id="i2-s" min="${IN.rango_F[0]}" max="${IN.rango_F[1]}" step="0.005" value="${IN.spot0.v}"></label>
+            <label>Euros que llegan frente al base <b id="i2-vv"></b><input type="range" id="i2-v" min="${Math.round(-(1 - IN.vol_reducido.v) * 100)}" max="${Math.floor(E.g_max.v * 100)}" step="1" value="0"></label>
+          </div>
+          <div id="g2" class="graf int"></div><div class="lect" id="i2-l"></div></div>
         <div class="tarjeta"><h3>¿Qué tan riesgoso es el euro?</h3><div class="tabla-env"><table>
           <thead><tr><th>Escenario</th><th>σ</th><th>Costo en riesgo</th><th>Materialidad</th></tr></thead><tbody>${riesgo.replace(/Riesgo /g, "")}</tbody></table></div>
           <p class="nota">Aun con la volatilidad más alta de 5 años, el riesgo es ≈ 2 % de la utilidad del semestre.</p></div>
@@ -159,12 +191,29 @@
       </div>`;
     },
     g: () => {
-      const x = esc3.map((e) => e.nombre.replace("Riesgo ", ""));
-      const tr = [["Sin cobertura", "sin_cobertura", "--sin"], ["Con futuros", "con_futuros", "--a"], ["Puts ATM", "con_puts_ATM", "--b"], ["Puts OTM", "con_puts_OTM", "--b2"]]
-        .map(([n, k, col]) => ({ type: "bar", name: n, x, y: esc3.map((e) => e[k].v / 1e6), marker: { color: css(col) },
-          customdata: esc3.map((e) => e[k].f), hovertemplate: n + ": USD %{y:,.1f} M<br>fuente: %{customdata}<extra></extra>" }));
-      const ys = esc3.flatMap((e) => ["sin_cobertura", "con_futuros", "con_puts_ATM", "con_puts_OTM"].map((k) => e[k].v / 1e6));
-      dibuja("g2", tr, { barmode: "group", margin: { l: 46, r: 8, t: 8, b: 56 }, legend: { orientation: "h", x: 0, y: -0.16, yanchor: "top", font: { size: 11 } }, yaxis: { range: [Math.min(...ys) * 0.97, Math.max(...ys) * 1.01], gridcolor: css("--linea") } });
+      // Paso 11i · gráfica interactiva: mismas fórmulas del modelo (Paso 5a/6), con el mismo EUR/USD en los 6 meses.
+      const sS = document.getElementById("i2-s"), sV = document.getElementById("i2-v");
+      const pinta = () => {
+        const S = +sS.value, vf = +sV.value / 100, xs = [];
+        for (let s = IN.rango_F[0]; s <= IN.rango_F[1] + 1e-9; s += 0.005) xs.push(+s.toFixed(3));
+        const curvas = xs.map((s) => ingreso2(s, vf)), r = ingreso2(S, vf), pres = ingreso2(S, vf).pres;
+        document.getElementById("i2-sv").textContent = nf(S, 3);
+        document.getElementById("i2-vv").textContent = (vf > 0 ? "+" : "") + nf(vf * 100, 0) + " %";
+        const series = [["Sin cobertura", "sin", "--sin"], ["Con futuros", "fut", "--a"], ["Puts ATM", "ATM", "--b"], ["Puts OTM", "OTM", "--b2"]];
+        const tr = series.map(([n, k, col]) => ({ type: "scatter", mode: "lines", name: n, x: xs, y: curvas.map((o) => o[k] / 1e6),
+          line: { color: css(col), width: k === "fut" ? 3 : 2 }, hovertemplate: n + " · EUR/USD %{x:.3f}: USD %{y:,.1f} M<extra></extra>" }));
+        tr.push({ type: "scatter", mode: "markers", showlegend: false, x: series.map(() => S), y: series.map(([, k]) => r[k] / 1e6),
+          marker: { size: 10, color: series.map(([, , col]) => css(col)), line: { color: css("--papel"), width: 2 } }, hoverinfo: "skip" });
+        dibuja("g2", tr, { margin: { l: 48, r: 8, t: 26, b: 30 }, legend: { orientation: "h", x: 0, y: 1.0, yanchor: "bottom", font: { size: 11 } },
+          xaxis: { tickformat: ".2f", gridcolor: css("--linea") }, yaxis: { gridcolor: css("--linea"), tickformat: ",.0f" },
+          shapes: [{ type: "line", x0: S, x1: S, yref: "paper", y0: 0, y1: 1, line: { color: css("--suave"), dash: "dot", width: 1 } },
+            { type: "line", xref: "paper", x0: 0, x1: 1, y0: pres / 1e6, y1: pres / 1e6, line: { color: css("--acento"), dash: "dash", width: 1 } }],
+          annotations: [{ xref: "paper", x: 1, y: pres / 1e6, xanchor: "right", yanchor: "bottom", showarrow: false, text: "presupuesto al F₀", font: { size: 10, color: css("--acento") } }] });
+        const d = (k) => r[k] - r.sin, sg = (v) => (v >= 0 ? "+" : "−") + nf(Math.abs(v) / 1e6, 1);
+        document.getElementById("i2-l").innerHTML = [["Sin cobertura", "sin", ""], ["Futuros", "fut", "a"], ["Puts ATM", "ATM", "b"], ["Puts OTM", "OTM", "b2"]]
+          .map(([n, k, cl]) => `<div class="${cl}"><span>${n}</span><b>${nf(r[k] / 1e6, 1)}</b><small>${k === "sin" ? "vs. presupuesto " + sg(r.sin - pres) : "vs. sin cubrir " + sg(d(k))}</small></div>`).join("");
+      };
+      sS.oninput = pinta; sV.oninput = pinta; pinta();
     },
   });
 
@@ -178,13 +227,21 @@
       <div class="ficha c">
         <div><div class="et">Presupuesto y área</div><div class="va">USD 10 M</div><div class="de">Strategic Growth, aparte</div></div>
         <div><div class="et">Activo</div><div class="va">Petróleo WTI (CL)</div><div class="de">el más volátil: ${c(C.vol_hist, "pct", 1)} anual</div></div>
-        <div><div class="et">Estrategia (LOH27)</div><div class="va">Compra 84 · vende 97</div><div class="de">calls de mar-2027, vencen 17-feb</div></div>
-        <div><div class="et">Tamaño</div><div class="va">${c(C.n, "n")} spreads</div><div class="de">prima neta ${c(C.prima_neta, "n", 2)} USD/bbl × 1,000 bbl</div></div>
-        <div><div class="et">Pérdida máx. · ganancia máx. (USD)</div><div class="va"><span class="malo">${c(C.prima_total, "musd", 1).replace("USD ", "")}</span> · <span class="bueno">${c(C.gan_max, "musd", 2).replace("USD ", "")}</span></div><div class="de">gana arriba de ${c(C.equilibrio, "n", 2)}</div></div>
+        <div><div class="et">Estrategia (LOH27)</div><div class="va" id="i3-f1">Compra 84 · vende 97</div><div class="de" id="i3-f1d">calls de mar-2027, vencen 17-feb</div></div>
+        <div><div class="et">Tamaño</div><div class="va" id="i3-f2">${c(C.n, "n")} spreads</div><div class="de" id="i3-f2d">prima neta ${c(C.prima_neta, "n", 2)} USD/bbl × 1,000 bbl</div></div>
+        <div><div class="et">Pérdida máx. · ganancia máx. (USD)</div><div class="va" id="i3-f3"><span class="malo">${c(C.prima_total, "musd", 1).replace("USD ", "")}</span> · <span class="bueno">${c(C.gan_max, "musd", 2).replace("USD ", "")}</span></div><div class="de" id="i3-f3d">gana arriba de ${c(C.equilibrio, "n", 2)}</div></div>
       </div>
       <div class="rejilla r2c">
         <div class="tarjeta"><h3>Por qué petróleo: volatilidad contra liquidez de los 11 activos</h3>${amp("g3a")}<div id="g3a" class="graf"></div></div>
-        <div class="tarjeta"><h3>Pago al vencimiento, por barril</h3>${amp("g3b")}<div id="g3b" class="graf"></div></div>
+        <div class="tarjeta"><h3>Resultado al vencimiento (millones de USD)</h3>${amp("g3b")}
+          <div class="ctl">
+            <label>Estrategia <select id="i3-e"><option value="spread">Bull call spread</option><option value="call">Long call</option><option value="straddle">Long straddle</option></select></label>
+            <label><span id="i3-k1t">Compra call</span> <select id="i3-k1"></select></label>
+            <label id="i3-k2l">Vende call <select id="i3-k2"></select></label>
+            <label>CL al vencimiento <b id="i3-sv"></b><input type="range" id="i3-s" min="60" max="115" step="0.5" value="${C.F0.v}"></label>
+            <button type="button" id="i3-r" title="Volver a la estrategia elegida">↺ 84/97</button>
+          </div>
+          <div id="g3b" class="graf int"></div><div class="lect" id="i3-l"></div></div>
       </div>
       <div class="rejilla r2d">
         <div class="tarjeta"><h3>Por qué esta estrategia: resultado esperado (100,000 simulaciones)</h3><div class="tabla-env"><table>
@@ -199,14 +256,46 @@
         textposition: "top center", marker: { size: 12, color: fut.map((a) => (a.ticker === "CL=F" ? css("--a") : css("--sin"))) },
         customdata: fut.map((a) => [a.vol.f, a.oi.f]), hovertemplate: "%{text}<br>Vol. %{y:.1f}%<br>IA %{x:,}<br>%{customdata[0]}<extra></extra>" }],
         { margin: { l: 50, r: 10, t: 18, b: 40 }, yaxis: { title: { text: "volatilidad anual (%)" }, gridcolor: css("--linea"), range: [0, 50] }, xaxis: { type: "log", title: { text: "interés abierto (escala log)" }, gridcolor: css("--linea") }, showlegend: false });
-      const K1 = C.K1.v, K2 = C.K2.v, pr = C.prima_neta.v, xs = [];
-      for (let s = 60; s <= 115; s += 0.5) xs.push(s);
-      const bruto = xs.map((s) => Math.max(s - K1, 0) - Math.max(s - K2, 0));
-      dibuja("g3b", [
-        { type: "scatter", name: "Pago bruto", x: xs, y: bruto, line: { color: css("--b2") } },
-        { type: "scatter", name: "Prima neta (costo)", x: xs, y: xs.map(() => -pr), line: { color: css("--b"), dash: "dash" } },
-        { type: "scatter", name: "Resultado neto", x: xs, y: bruto.map((b) => b - pr), line: { color: css("--a"), width: 3 } },
-      ], { margin: { l: 50, r: 10, t: 30, b: 40 }, xaxis: { title: { text: "CL al vencimiento (USD/bbl)" }, gridcolor: css("--linea") }, yaxis: { title: { text: "USD por barril" }, gridcolor: css("--linea") } });
+      // Paso 11i · gráfica interactiva: primas = liquidaciones LOH27 del 13-nov-2026; tamaño = presupuesto ÷ (prima × 1,000), hacia abajo.
+      const CC = D.C_cadena, eE = document.getElementById("i3-e"), e1 = document.getElementById("i3-k1"), e2 = document.getElementById("i3-k2"), eS = document.getElementById("i3-s");
+      const opts = (ks, v) => ks.map((k) => `<option value="${k}"${k === v ? " selected" : ""}>${kf(k)}</option>`).join("");
+      const DEF = { spread: [C.K1.v, C.K2.v], call: [IN.K_otm.v, null], straddle: [C.K1.v, null] };
+      const llenaK = (k1, k2) => {
+        e1.innerHTML = opts(eE.value === "spread" ? CC.K.slice(0, -1) : CC.K, k1);
+        if (eE.value === "spread") { const ok = CC.K.filter((k) => k > +e1.value); e2.innerHTML = opts(ok, ok.includes(k2) ? k2 : ok[0]); }
+        document.getElementById("i3-k2l").hidden = eE.value !== "spread";
+        document.getElementById("i3-k1t").textContent = eE.value === "straddle" ? "Compra call y put" : "Compra call";
+      };
+      const cf = (v, f, u = CC.u) => ({ v, f: "Cálculo · " + f, u });
+      const pinta = () => {
+        const st = estrategiaC(eE.value, +e1.value, +e2.value), S = +eS.value, xs = [];
+        for (let s = 60; s <= 115; s += 0.5) xs.push(s);
+        const res = (s) => st.n * IN.bbl.v * (st.pago(s) - st.prima);
+        document.getElementById("i3-sv").textContent = nf(S, 1);
+        dibuja("g3b", [
+          { type: "scatter", name: "Resultado neto", x: xs, y: xs.map((s) => res(s) / 1e6), line: { color: css("--a"), width: 3 }, hovertemplate: "CL %{x:.1f}: USD %{y:,.2f} M<extra></extra>" },
+          { type: "scatter", name: "Pérdida máx. (prima)", x: xs, y: xs.map(() => -st.n * IN.bbl.v * st.prima / 1e6), line: { color: css("--b"), dash: "dash" }, hoverinfo: "skip" },
+          { type: "scatter", mode: "markers", showlegend: false, x: [S], y: [res(S) / 1e6], marker: { size: 12, color: res(S) >= 0 ? css("--ok") : css("--malo"), line: { color: css("--papel"), width: 2 } }, hoverinfo: "skip" },
+        ], { margin: { l: 50, r: 10, t: 30, b: 40 }, xaxis: { title: { text: "CL al vencimiento (USD/bbl)" }, gridcolor: css("--linea") }, yaxis: { gridcolor: css("--linea"), zerolinecolor: css("--suave") },
+          shapes: [{ type: "line", x0: S, x1: S, yref: "paper", y0: 0, y1: 1, line: { color: css("--suave"), dash: "dot", width: 1 } }] });
+        const r = res(S);
+        document.getElementById("i3-l").innerHTML = `<div class="${r >= 0 ? "b" : "r"}"><span>Con CL en ${nf(S, 1)}</span><b>${r >= 0 ? "+" : "−"}USD ${nf(Math.abs(r) / 1e6, 2)} M</b><small>${nf(st.pago(S) - st.prima, 2)} USD/bbl × ${nf(st.n * IN.bbl.v, 0)} bbl</small></div>`;
+        // ficha (KPIs) de la pantalla
+        const fF = "pantalla 3 interactiva: presupuesto " + fm.musd(IN.presupuesto_C.v, 0) + " ÷ (prima neta × 1,000 bbl)";
+        document.getElementById("i3-f1").innerHTML = st.titulo;
+        document.getElementById("i3-f1d").innerHTML = st.primas;
+        document.getElementById("i3-f2").innerHTML = `${c(cf(st.n, fF), "n")} ${st.unidad}`;
+        document.getElementById("i3-f2d").innerHTML = `prima neta ${c(cf(st.prima, "liquidaciones LOH27: call comprada − call vendida, o call + put"), "n", 2)} USD/bbl × 1,000 bbl`;
+        const pm = c(cf(st.n * IN.bbl.v * st.prima, "contratos × 1,000 × prima neta"), "musd", 1).replace("USD ", "");
+        const gm = st.ganMax === null ? "ilimitada" : c(cf(st.n * IN.bbl.v * st.ganMax, "contratos × 1,000 × (K vendido − K comprado − prima neta)"), "musd", 2).replace("USD ", "");
+        document.getElementById("i3-f3").innerHTML = `<span class="malo">${pm}</span> · <span class="bueno">${gm}</span>`;
+        document.getElementById("i3-f3d").innerHTML = st.eq.length > 1 ? `gana abajo de ${c(cf(st.eq[0], "K − prima neta"), "n", 2)} o arriba de ${c(cf(st.eq[1], "K + prima neta"), "n", 2)}` : `gana arriba de ${c(cf(st.eq[0], "K + prima neta"), "n", 2)}`;
+      };
+      eE.onchange = () => { llenaK(...DEF[eE.value]); pinta(); };
+      e1.onchange = () => { llenaK(+e1.value, +e2.value); pinta(); };
+      e2.onchange = pinta; eS.oninput = pinta;
+      document.getElementById("i3-r").onclick = () => { eE.value = "spread"; llenaK(...DEF.spread); eS.value = C.F0.v; pinta(); };
+      llenaK(...DEF.spread); pinta();
     },
   });
 
@@ -375,7 +464,7 @@
     if (e.key === "End") ir(P.length - 1, "usuario");
   });
   let x0 = null;
-  main.addEventListener("touchstart", (e) => { if (!e.target.closest("input,select,.graf,.tabla-env")) x0 = e.touches[0].clientX; }, { passive: true });
+  main.addEventListener("touchstart", (e) => { if (!e.target.closest("input,select,button,.ctl,.graf,.tabla-env")) x0 = e.touches[0].clientX; }, { passive: true });
   main.addEventListener("touchend", (e) => {
     if (x0 === null) return;
     const dx = e.changedTouches[0].clientX - x0; x0 = null;

@@ -464,3 +464,21 @@ body.con-full::after { z-index: 41; }
 @media (max-width: 760px) { body::after { border-width: 4px; } }
 body.imprimir { background-image: none; }
 body.imprimir::after { display: none; }
+
+/* ---------- Paso 11i · controles de las gráficas interactivas (pantallas 2 y 3) */
+.ctl { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; margin: 0 0 6px; font-size: 12px; color: var(--suave); }
+.ctl label { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 150px; }
+.ctl label b { color: var(--tinta); font-variant-numeric: tabular-nums; margin-left: 4px; display: inline; }
+.ctl input[type="range"] { width: 100%; accent-color: var(--a); margin: 0; }
+.ctl select { font: inherit; color: var(--tinta); background: var(--fondo); border: 1px solid var(--linea); border-radius: 6px; padding: 3px 6px; }
+.ctl button { font: inherit; font-size: 12px; color: var(--a); background: transparent; border: 1px solid var(--linea); border-radius: 6px; padding: 4px 8px; cursor: pointer; flex: 0 0 auto; }
+.ctl button:hover { border-color: var(--a); }
+.graf.int { height: 260px; }
+.lect { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 6px; margin-top: 6px; }
+.lect > div { border-left: 3px solid var(--sin); padding: 2px 8px; display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+.lect > div.a { border-color: var(--a); } .lect > div.b { border-color: var(--b); } .lect > div.b2 { border-color: var(--b2); } .lect > div.r { border-color: var(--malo); }
+.lect span { font-size: 11px; color: var(--suave); }
+.lect b { font-size: 16px; }
+.lect small { font-size: 11px; color: var(--suave); }
+body.imprimir .ctl { display: none; }
+body.imprimir .graf.int { height: 230px; }
